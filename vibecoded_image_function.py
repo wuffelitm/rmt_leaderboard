@@ -41,7 +41,7 @@ body {{
 }}
 h1 {{
   height: {TITLE_H}px; text-align: center; font-size: 190px; line-height: {TITLE_H}px;
-  font-weight: 800; letter-spacing: 2px;
+  font-weight: 800; letter-spacing: 2px; white-space: nowrap;
   background: linear-gradient(180deg, #fff3b8 0%, #e2c066 40%, #9c7a2a 65%, #e9cf7c 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 6px 6px rgba(0,0,0,.45));
@@ -86,14 +86,28 @@ def max_rows():
 
 
 def render(df, out_png, title="RMT Leaderboard", n=None, updated=None):
+    # If the names are the DataFrame index (4 count columns only), make them a column
+    if not isinstance(df.index, pd.RangeIndex):
+        df = df.reset_index()
+    if df.shape[1] < 5:
+        raise ValueError(f"Expected a name column plus 4 count columns, got {df.shape[1]} columns")
+    df = df.iloc[:, :5]
     n = min(n or max_rows(), max_rows())
     df = df.head(n)
-    updated = updated or pd.Timestamp.now().strftime("%Y-%m-%d")
+    updated = updated or pd.Timestamp.now(tz="Europe/Helsinki").strftime("%Y-%m-%d")
     page_html = build_html(df, title, updated)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": SIZE, "height": SIZE}, device_scale_factor=1)
         page.set_content(page_html)
+        page.evaluate("""() => {
+            const h = document.querySelector('h1');
+            let fs = 190;
+            while (h.scrollWidth > h.clientWidth && fs > 40) {
+                fs -= 4;
+                h.style.fontSize = fs + 'px';
+            }
+        }""")
         page.wait_for_timeout(300)
         page.screenshot(path=out_png)
         browser.close()
