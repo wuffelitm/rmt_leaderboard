@@ -1,0 +1,65 @@
+name: Update medal image
+
+on:
+  schedule:
+    # GitHub cron is UTC only. Two triggers cover EET (UTC+2, winter) and
+    # EEST (UTC+3, summer); the gate job lets only the one that lands on
+    # 23:00 Helsinki time continue.
+    - cron: "0 21 * * *"   # 23:00 EET
+    - cron: "0 20 * * *"   # 23:00 EEST
+  workflow_dispatch: {}     # manual "Run workflow" button, always runs
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        run: |
+          HOUR=$(TZ=Europe/Helsinki date +%H)
+          echo "Helsinki hour: $HOUR"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$HOUR" = "23" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  render:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-color-emoji
+
+      - name: Render image
+        env:
+          SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+        run: python main.py
+
+      - name: Publish to the image branch
+        run: |
+          mkdir -p /tmp/publish
+          cp latest.png /tmp/publish/latest.png
+          cd /tmp/publish
+          git init -q -b image
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.png
+          git commit -q -m "Update latest.png"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin image
